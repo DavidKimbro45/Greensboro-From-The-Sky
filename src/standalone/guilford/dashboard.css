@@ -378,3 +378,59 @@ body:has(#gc-dashboard:not([hidden]))
 .gc-heading h2 {
   line-height: 1.25;
 }
+
+/* Keep the board's scrolling inside the county rail. */
+.gc-tabs {
+  padding-inline: 7px;
+  gap: 1px;
+}
+.gc-tabs button {
+  padding-inline: 3px;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+.gc-dashboard:has(#gc-police:not([hidden])) {
+  width: min(410px, calc(100vw - 20px));
+  max-height: calc(100dvh - 90px);
+}
+.gc-dashboard:has(#gc-police:not([hidden])) :is(.gc-destination, .gc-nav, .gc-eyebrow, .gc-heading p, .gc-heading br) {
+  display: none;
+}
+.gc-dashboard:has(#gc-police:not([hidden])) .gc-heading h2 {
+  font-size: 15px;
+}
+.gc-dashboard:has(#gc-police:not([hidden])) .gc-heading h2 span::before {
+  content: ' ';
+}
+.gc-body:has(#gc-police:not([hidden])) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+}
+#gc-police {
+  width: 100%;
+  min-height: 0;
+}
+#gc-police gs-incident-board {
+  border: 0;
+  display: block;
+  width: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  height: min(760px, calc(100dvh - 230px));
+}
+@media (max-width: 365px) {
+  .gc-tabs button {
+    font-size: 10px;
+    padding-inline: 1px;
+  }
+}
+@media (max-height: 490px) {
+  .gc-dashboard:has(#gc-police:not([hidden])) .gc-heading,
+  .gc-dashboard:has(#gc-police:not([hidden])) footer {
+    display: none;
+  }
+  #gc-police gs-incident-board {
+    height: calc(100dvh - 140px);
+  }
+}

@@ -77,8 +77,8 @@ export function mountGuilfordDashboard({
     <header class="gc-heading"><div><span class="gc-eyebrow">NORTH CAROLINA · 36.08° N / 79.79° W</span><h2>GREENSBORO<br><span>FROM THE SKY</span></h2><p>Guilford County · Public signals. Local perspective.</p></div><button type="button" class="gc-close" aria-label="Close county dashboard">×</button></header>
     <div class="gc-nav"><button type="button" data-gc-nav="earth">Earth</button><button type="button" data-gc-nav="county">Zoom to county</button><button type="button" data-gc-nav="refresh">Refresh feeds</button></div>
     <label class="gc-destination">FLY TO<select aria-label="Local destination"></select></label>
-    <div class="gc-tabs" role="tablist" aria-label="County information"><button type="button" role="tab" id="gc-tab-situation" aria-controls="gc-situation" aria-selected="true" data-tab="situation">Situation</button><button type="button" role="tab" id="gc-tab-layers" aria-controls="gc-layers" aria-selected="false" tabindex="-1" data-tab="layers">Map layers</button><button type="button" role="tab" id="gc-tab-sources" aria-controls="gc-sources" aria-selected="false" tabindex="-1" data-tab="sources">Coverage</button></div>
-    <div class="gc-body"><section id="gc-situation" role="tabpanel" aria-labelledby="gc-tab-situation"><p class="gc-notice">Feed refreshes are periodic. Records can be delayed by their providers.</p><div class="gc-summary" role="status" aria-live="polite">Connecting to public sources…</div><div data-feed="forecast"></div><div data-feed="alerts"></div><div data-feed="traffic"></div></section><section id="gc-layers" role="tabpanel" aria-labelledby="gc-tab-layers" hidden><p class="gc-notice">GIS overlays use the imagery basemap. Some appear only when you zoom in. County reference layers do not represent live conditions.</p><div class="gc-layer-list"></div><button type="button" class="gc-inspect">Inspect GIS at map center</button><div class="gc-inspection" role="status" aria-live="polite"></div></section><section id="gc-sources" role="tabpanel" aria-labelledby="gc-tab-sources" hidden></section></div>
+    <div class="gc-tabs" role="tablist" aria-label="County information"><button type="button" role="tab" id="gc-tab-police" aria-controls="gc-police" aria-selected="true" data-tab="police">Police &amp; Crime</button><button type="button" role="tab" id="gc-tab-situation" aria-controls="gc-situation" aria-selected="false" tabindex="-1" data-tab="situation">Situation</button><button type="button" role="tab" id="gc-tab-layers" aria-controls="gc-layers" aria-selected="false" tabindex="-1" data-tab="layers">Map layers</button><button type="button" role="tab" id="gc-tab-sources" aria-controls="gc-sources" aria-selected="false" tabindex="-1" data-tab="sources">Coverage</button></div>
+    <div class="gc-body"><section id="gc-police" role="tabpanel" aria-labelledby="gc-tab-police"><gs-incident-board compact><a href="/police.html" target="_blank" rel="noopener">Open Police &amp; Crime ↗</a></gs-incident-board></section><section id="gc-situation" hidden role="tabpanel" aria-labelledby="gc-tab-situation"><p class="gc-notice">Feed refreshes are periodic. Records can be delayed by their providers.</p><div class="gc-summary" role="status" aria-live="polite">Connecting to public sources…</div><div data-feed="forecast"></div><div data-feed="alerts"></div><div data-feed="traffic"></div></section><section id="gc-layers" role="tabpanel" aria-labelledby="gc-tab-layers" hidden><p class="gc-notice">GIS overlays use the imagery basemap. Some appear only when you zoom in. County reference layers do not represent live conditions.</p><div class="gc-layer-list"></div><button type="button" class="gc-inspect">Inspect GIS at map center</button><div class="gc-inspection" role="status" aria-live="polite"></div></section><section id="gc-sources" role="tabpanel" aria-labelledby="gc-tab-sources" hidden></section></div>
     <footer><span class="gc-clock"></span><span>PUBLIC DATA · NOT EMERGENCY DISPATCH</span></footer>`;
   document.body.append(button, panel);
   const q = (selector) => panel.querySelector(selector);
@@ -138,6 +138,29 @@ export function mountGuilfordDashboard({
       duration,
     });
   }
+  const board = q('gs-incident-board');
+  if (!customElements.get('gs-incident-board')) {
+    const script = el('script');
+    script.type = 'module';
+    script.src = '/police-assets/board.js';
+    document.head.append(script);
+  }
+  listen(board, 'locate', (event) => {
+    const { lat, lon } = event.detail || {};
+    if (
+      panel.hidden ||
+      q('#gc-police').hidden ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < COUNTY.south ||
+      lat > COUNTY.north ||
+      lon < COUNTY.west ||
+      lon > COUNTY.east
+    )
+      return;
+    navigate(lat, lon, 1300);
+    setOpen(false);
+  });
   const select = q('select');
   for (const [index, place] of DESTINATIONS.entries()) {
     const option = el('option', place.name);
@@ -156,6 +179,7 @@ export function mountGuilfordDashboard({
   );
   const tabs = [...panel.querySelectorAll('[data-tab]')];
   function selectTab(tab) {
+    q('.gc-body').scrollTop = 0;
     for (const item of tabs) {
       const on = item === tab;
       item.setAttribute('aria-selected', String(on));
