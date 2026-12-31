@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Police &amp; Crime · Greensboro from the Sky</title>
+  <style>body{margin:0;background:#0b1720;color:#fff}</style>
+</head>
+<body>
+<gs-incident-board></gs-incident-board>
+<noscript>Enable JavaScript to use the map and incident list.</noscript>
+<script>
+(()=>{
+// These examples are intentionally fixed, unconnected to the current date or to any agency.
+const samples = [
+  ['Road closure', 'On scene', '12:42 PM', '300 W Washington St', 'City Hall', 36.070389, -79.792892, 'A temporary closure redirects vehicles around the block.'],
+  ['Bicycle theft', 'Reported', '12:29 PM', '236 E Washington St', 'Galyon Depot', 36.06944, -79.78722, 'Someone reports a missing bicycle near a rack. The report has not been verified.'],
+  ['Traffic hazard', 'Reported', '12:08 PM', '408 Bellemeade St', 'First National Bank Field', 36.07667, -79.79472, 'A caller describes debris near a crossing. The exact location is uncertain.'],
+  ['Suspicious activity', 'Cleared', '11:51 AM', '130 Summit Ave', 'History Museum', 36.07556, -79.78806, 'Officers finish checking the area. No offense is established.'],
+].map(([title, status, time, address, place, lat, lon, description], i) => ({
+  id: i + 1, title, status, time, address, place, lat, lon, description, demo: true,
+}));
+
+function mapsSearch(value) {
+  const q = value.trim();
+  if (!q) return null;
+  const point = /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(q);
+  const local = point || /\b(greensboro|nc|north carolina)\b/i.test(q) ? q : q + ', Greensboro, NC';
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(local);
+}
+
+function links(row) {
+  const coords = row.lat + ',' + row.lon;
+  const base = 'https://www.google.com/maps/@?api=1&map_action=';
+  return {
+    maps: mapsSearch(row.demo ? row.address : coords),
+    street: base + 'pano&viewpoint=' + coords,
+    satellite: base + 'map&basemap=satellite&zoom=18&center=' + coords,
+  };
+}
+
+function filterRows(rows, text, status) {
+  const words = text.toLowerCase().trim().split(/\s+/);
+  return rows.filter(row => {
+    const index = [row.title, row.address, row.place, row.status].join(' ').toLowerCase();
+    return (!status || row.status === status) && words.every(word => index.includes(word));
+  });
+}
+
+function localTime(date) {
+  return new Date(date).toLocaleTimeString('en-US', {
+    timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit',
+  });
+}
+
+function trafficRows(payload, now = Date.now()) {
+  const features = payload?.data?.features;
+  const stamp = Date.parse(payload?.retrievedAt);
+  if (!Array.isArray(features) || !Number.isFinite(stamp)) throw Error('Invalid traffic feed');
+  const rows = [];
+  for (const feature of features) {
+    const p = feature?.properties;
+    if (!p || feature.geometry?.type !== 'Point' || !Array.isArray(feature.geometry.coordinates)) continue;
+    const [lon, lat] = feature.geometry.coordinates;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < 35.8 || lat > 36.35 || lon < -80.15 || lon > -79.4) continue;
+    if (p.StartDateTime != null && !(Number(p.StartDateTime) <= now)) continue;
+    if (p.EndDateTime != null && !(Number(p.EndDateTime) >= now)) continue;
+    const updated = Number(p.LastUpdateDateTime) || 0;
+    rows.push({
+      lat, lon, updated, title: String(p.EventType || 'Road incident'),
+      address: String(p.Road || 'Road location'), place: String(p.Location || 'Guilford County'),
+      description: String(p.Reason || p.Condition || p.Detour || 'Check DriveNC for more information.'),
+      status: 'NCDOT', time: updated ? new Date(updated).toLocaleString('en-US', {
+        timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+      }) : '',
+    });
+  }
+  rows.sort((a, b) => b.updated - a.updated);
+  const delayed = payload.status !== 'ready' || now - stamp > 240000;
+  return { rows: rows.map((row, i) => ({ ...row, id: i + 1 })), stamp, delayed };
+}
+
+// Web Mercator world pixels at a given zoom. No map key or geocoding request.
+function project({ lat, lon }, zoom) {
+  const size = 256 * 2 ** zoom;
+  return [
+    size * (lon + 180) / 360,
+    size * (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2,
+  ];
+}
+
+const template = `<style>*{box-sizing:border-box}
+:host{display:block;container:board / inline-size;color-scheme:dark;--bg:#0b1720;--panel:#10232d;--line:#27404b;--text:#eef6fa;--dim:#abc1cc;--sea:#68ead1;--gold:#ffd185;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace;font:15px/1.45 system-ui,-apple-system,sans-serif;color:var(--text);background:var(--bg)}
+.shell,h1,h2,p{margin:0}
+button,select,input,a{font:inherit;color:inherit}
+button,select,a{cursor:pointer;touch-action:manipulation}
+button,select,input{background:transparent;border:0}
+button:disabled{opacity:.45;cursor:default}
+[hidden]{display:none!important}
+a{color:var(--sea);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:3px solid var(--gold);outline-offset:-3px}
+svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+header,.brand,.line,.tools,.actions,.bottom,.field,.switch,.controls,button,a{display:flex;align-items:center}
+header{height:78px;padding:0 clamp(20px,4vw,68px);border-bottom:1px solid var(--line);gap:24px;background:#0c1b24}
+.brand{gap:12px;font-size:19px;line-height:1.15;font-weight:750;letter-spacing:-.6px;margin-right:auto}
+.brand span,.logo{color:var(--sea)}
+.logo{width:44px;height:44px;stroke-width:1.25}
+.brand small,.tag,.coords,.map-caption,.status,#count,.time,.num,time{font:600 11px/1.35 var(--mono);letter-spacing:.55px}
+.brand small{color:var(--dim);display:block;margin-top:6px;letter-spacing:1.4px;font-size:9px}
+time{color:var(--dim);font-size:13px}
+#expand{display:none}
+#sources,#reload,.reset{border:1px solid #42606d;border-radius:9px;gap:9px;font-weight:600;font-size:13px;min-height:42px;padding:0 15px}
+#sources svg,.bottom svg{color:var(--sea)}
+#sources:hover,.reset:hover,#reload:hover,.controls button:hover,.x:hover{background:#203e4c}
+main{display:grid;grid-template-columns:minmax(350px,32%) 1fr;height:calc(100dvh - 78px);max-width:1880px;margin:auto}
+.feed{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line)}
+.intro{padding:24px 24px 0}
+h1{letter-spacing:-1px;font-size:clamp(25px,2.1vw,35px);line-height:1.18;margin-bottom:20px}
+.switch{padding:4px;border-radius:11px;border:1px solid var(--line);background:#07131a;gap:3px}
+.switch button{justify-content:center;flex:1;color:var(--dim);font-weight:650;min-height:39px;font-size:13px;border-radius:7px}
+.switch [aria-pressed=true]{color:var(--sea);background:#183b40;box-shadow:inset 0 0 0 1px #2e5a5a}
+.notice{font-size:13px;margin:12px 0 18px;color:var(--gold)}
+.notice:before{content:'';display:inline-block;border:1px solid currentColor;border-radius:50%;width:7px;height:7px;margin-right:8px}
+.field{color:var(--dim);background:var(--panel);border:1px solid #37505c;border-radius:9px;padding:0 12px;gap:9px}
+.field:focus-within{border-color:var(--sea)}
+input{min-width:0;width:100%;height:44px;font-size:16px;color:white}
+input::placeholder{color:#9ab4c0;font-size:14px}
+input:focus-visible{outline:none}
+#lookup-link{font-size:14px;padding:12px 0 2px}
+.tools,.line,.bottom{justify-content:space-between;gap:8px}
+.tools{height:59px;color:var(--dim)}
+#filter{font-size:13px;background:var(--bg);padding:5px 0;height:42px}
+#count{font-size:11px;text-transform:uppercase}
+#list{overflow:auto;min-height:0;flex:1;scrollbar-color:#365365 transparent}
+.record{width:100%;padding:18px 24px;gap:14px;text-align:left;border-top:1px solid var(--line);align-items:flex-start;scroll-margin:8px}
+.record:hover{background:#122933}
+.record[aria-pressed=true]{box-shadow:inset 4px 0 var(--sea);background:linear-gradient(110deg,#173a40,#102731)}
+.num{padding:8px 0;width:35px;text-align:center;border:1px solid #365464;border-radius:10px;color:#bdd3de;flex:none;font-size:13px;background:#142833}
+[aria-pressed=true] .num{background:var(--sea);color:#0a2927;border-color:var(--sea)}
+.copy{flex:1;min-width:0;overflow-wrap:anywhere}
+.status{color:var(--gold);text-transform:uppercase;font-size:10px}
+[data-status="Cleared"] .status{color:var(--dim)}
+[data-status="On scene"] .status,[data-status="NCDOT"] .status{color:var(--sea)}
+.time{color:var(--dim);font-weight:400;letter-spacing:0;text-align:right}
+strong{display:block;font-size:17px;letter-spacing:-.32px;margin:4px 0}
+.street,.bottom,.hint,.coords,#map-state{font-size:13px;color:var(--dim)}
+.street{display:block}
+.bottom{padding:14px 20px;border-top:1px solid var(--line);font-size:11px;flex-wrap:wrap}
+.bottom a{gap:7px;padding:5px 0;font-size:13px}
+.scene{display:grid;grid-template-rows:minmax(220px,1fr) auto;min-width:0;overflow:auto}
+#map{overflow:hidden;position:relative;background-color:#102a38;background-image:linear-gradient(#4f89931f 1px,transparent 1px),linear-gradient(90deg,#4f89931f 1px,transparent 1px),radial-gradient(ellipse at center,#1a424d,transparent 78%);background-size:40px 40px,40px 40px,100% 100%;background-position:center;isolation:isolate}
+#tiles,#pins{position:absolute;inset:0;overflow:hidden}
+#tiles{opacity:0}
+#tiles.ready{opacity:1;filter:saturate(.55)}
+#tiles img{position:absolute}
+#rings{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:28%;aspect-ratio:1;border-radius:50%;border:1px solid #70c1bf33;box-shadow:0 0 0 72px #0c303402,0 0 0 73px #70c1bf22,0 0 0 145px #0c303402,0 0 0 146px #70c1bf22;pointer-events:none}
+.ready+#rings{display:none}
+.marker{position:absolute;transform:translate(-50%,-50%);background:#0b222d;border:2px solid #e9f9f8;border-radius:50%;width:38px;height:38px;font:bold 14px var(--mono);justify-content:center;box-shadow:0 3px 10px #03192075}
+.marker[aria-pressed=true],.marker:hover{color:#062327;background:var(--sea);border-color:#09282c;box-shadow:0 0 0 3px #fff,0 0 0 10px #4bdac855,0 5px 12px #041b20aa;z-index:1}
+.map-caption,.controls,#credit{position:absolute;z-index:2;background:#091923ed;border:1px solid #354f5e;border-radius:10px;box-shadow:0 4px 14px #081d2622}
+.map-caption{top:16px;left:16px;padding:11px 14px;pointer-events:none}
+#map-state{display:block;font-size:11px;margin-top:3px;letter-spacing:0;font-weight:400}
+.controls{right:16px;top:16px;flex-direction:column}
+.controls button{width:43px;height:43px;justify-content:center;font-size:23px}
+.controls button+button{border-top:1px solid var(--line)}
+#credit{right:0;bottom:0;font-size:11px;padding:3px 7px;color:white;border-radius:5px 0 0}
+#detail{padding:24px clamp(22px,3vw,54px);border-top:1px solid var(--line);background:var(--panel);overflow-wrap:anywhere}
+.tag{color:var(--gold);font-size:11px;letter-spacing:1.2px}
+.coords{font-size:11px}
+h2{font-size:clamp(22px,2vw,29px);letter-spacing:-.75px;margin:6px 0 2px;line-height:1.3}
+.address{width:fit-content;gap:5px;padding:6px 0;font-weight:600}
+.summary{color:#c2d5df;margin:5px 0 18px;max-width:68ch;font-size:14px}
+.actions{gap:10px;flex-wrap:wrap}
+.actions a,.fly{border-radius:8px;border:1px solid #496473;min-height:45px;padding:0 16px;font-size:14px;font-weight:650;gap:7px;color:var(--text);justify-content:center}
+.actions a:first-child{color:#082328;background:var(--sea);border-color:var(--sea)}
+.actions a:hover,.fly:hover{border-color:var(--sea);text-decoration:none;box-shadow:0 0 0 1px var(--sea)}
+.hint{display:block;margin-top:12px;font-size:12px}
+dialog{background:var(--panel);color:inherit;padding:26px;border:1px solid #405967;border-radius:14px;max-width:min(460px,94vw);max-height:90dvh}
+dialog::backdrop{background:#030b12bb}
+dialog p,dialog small{display:block;color:var(--dim);font-size:14px;margin-top:8px}
+dialog p{margin:14px 0}
+dialog a{display:block;border-top:1px solid #304956;padding:14px 0;font-weight:650}
+dialog small{font-weight:400;margin-top:4px}
+.x{float:right;font-size:23px;width:42px;height:42px;justify-content:center;border-radius:8px}
+.empty,.reset,#list>.action{margin:10px 24px}
+@container board (max-width:760px){
+  header{height:65px;padding:0 16px;gap:6px}
+  .logo{width:33px;height:33px}
+  .brand{gap:8px;font-size:16px}
+  .brand small{font-size:7px}
+  time{display:none}
+  #sources{padding:0 10px;font-size:12px;gap:5px}
+  main{display:flex;flex-direction:column;height:auto}
+  .feed{border:none;display:contents}
+  .intro{order:1;padding:17px 16px 0}
+  h1{font-size:24px;margin-bottom:13px}
+  .notice{margin:9px 0 12px;font-size:12px}
+  .tools{height:48px}
+  .scene{order:2;display:block}
+  #map{height:clamp(190px,29dvh,330px)}
+  .map-caption{left:8px;top:8px;padding:6px 9px;font-size:9px}
+  .controls{right:8px;top:8px}
+  .controls button{width:38px;height:38px}
+  #map-state{font-size:9px;max-width:145px}
+  .marker{width:33px;height:33px;font-size:12px}
+  #list{order:3;overflow:visible}
+  .record{padding:15px 16px;gap:11px}
+  .bottom{order:4;padding:15px 16px calc(14px + env(safe-area-inset-bottom))}
+  #detail{padding:12px 16px 18px;border-top:0}
+  .summary{margin:0 0 13px;font-size:13px}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .actions a,.fly{padding:0 4px;font-size:13px;gap:5px}
+  .actions a:first-child{grid-column:1/-1}
+  .address{font-size:14px;min-height:44px}
+  .hint{font-size:11px}
+  .coords,.tag{font-size:10px}
+  #detail h2{display:none}
+  .embedded .scene,.embedded .brand,.embedded h1{display:none}
+  .embedded #expand{display:flex;font-weight:600;font-size:13px}
+  .embedded header{height:49px;justify-content:space-between;background:var(--bg)}
+  .embedded .intro{padding-top:10px}
+  .embedded .actions a:first-child{grid-column:auto}
+  .embedded #sources{min-height:35px}
+}
+@media(max-height:650px){
+ @container board (min-width:761px){
+  main{height:auto;min-height:100dvh}
+  .scene{align-self:start;position:sticky;top:0;height:100dvh}
+}
+}
+@container board (max-width:365px){
+  .brand{font-size:14px}
+  .brand small{letter-spacing:.7px}
+  .logo{width:27px}
+  .coords{display:none}
+  #sources svg{display:none}
+  .embedded .actions>*{grid-column:1/-1!important}
+}
+</style>
+<div class="shell">
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.6"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="street" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2.4"/><path d="M9 21v-6H7V9q5-3 10 0v6h-2v6M4 16q-7 5 3 6m13-6q7 5-3 6"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+  <symbol id="signal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 7q-5 5 0 10m8-10q5 5 0 10M5 4q-8 8 0 16M19 4q8 8 0 16"/></symbol>
+</svg>
+<header>
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="18"/><circle cx="21" cy="21" r="12" stroke-dasharray="10 3"/><path d="M2 21h6m26 0h6M21 2v6m0 26v6"/><path fill="currentColor" d="M21 11l7 17-7-4-7 4Z"/></svg>
+    <div>Greensboro <span>from the Sky</span><small>GUILFORD COUNTY &nbsp; / &nbsp; NORTH CAROLINA</small></div>
+  </div>
+  <a id="expand" href="#" target="_blank" rel="noopener">Full map ↗</a>
+  <time id="clock"></time>
+  <button id="sources"><svg><use href="#signal"/></svg>Sources</button>
+</header>
+<main>
+  <section class="feed" aria-label="Incident list">
+    <div class="intro">
+      <h1>Police &amp; Crime</h1>
+      <div class="switch">
+        <button id="demo" aria-pressed="true">Police demo</button>
+        <button id="roads" aria-pressed="false">Road incidents</button>
+      </div>
+      <p class="notice" id="notice">Simulated calls only. No live police feed.</p>
+      <form id="lookup" autocomplete="off">
+        <div class="field"><svg><use href="#search"/></svg>
+          <input id="query" type="search" maxlength="160" aria-label="Filter incidents or enter a Greensboro address" placeholder="Street, address or incident type">
+        </div>
+        <a id="lookup-link" hidden target="_blank" rel="noopener noreferrer">Search Google Maps ↗</a>
+      </form>
+      <div class="tools">
+        <span id="count" role="status"></span>
+        <select id="filter" aria-label="Filter calls by status">
+          <option value="">All statuses</option>
+          <option>Reported</option><option>On scene</option><option>Cleared</option>
+        </select>
+        <button id="reload" hidden>Refresh</button>
+      </div>
+    </div>
+    <div id="list"></div>
+    <div class="bottom"><a href="https://radiogreensboro.com/" target="_blank" rel="noopener noreferrer"><svg><use href="#signal"/></svg> Radio Greensboro ↗</a> <span>Emergency? Call 911</span></div>
+  </section>
+  <section class="scene" aria-label="Incident location">
+    <div id="map" role="group" aria-label="Map of incident locations">
+      <div id="tiles"></div>
+      <div id="rings"></div>
+      <div id="pins"></div>
+      <div class="map-caption"><span id="map-label"></span><small id="map-state"></small></div>
+      <div class="controls">
+        <button id="plus" aria-label="Zoom in">+</button>
+        <button id="minus" aria-label="Zoom out">−</button>
+        <button id="fit" aria-label="Fit all results" title="Fit all results">⌖</button>
+      </div>
+      <a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap contributors</a>
+    </div>
+    <article id="detail" aria-label="Selected location"></article>
+  </section>
+</main>
+<dialog id="directory" aria-labelledby="dir-title">
+  <button class="x" aria-label="Close sources" autofocus>×</button>
+  <h2 id="dir-title">Local sources</h2>
+  <p>Use these sites to check a report. Police calls here are fictional examples. A dispatch alone does not establish that a crime occurred.</p>
+  <a href="https://radiogreensboro.com/" target="_blank" rel="noopener noreferrer">Radio Greensboro ↗<small>Independent scanner and incident board. Audio, locations and automated transcripts can be wrong.</small></a>
+  <a href="https://www.greensboro-nc.gov/departments/police/crime-data/crime-mapping" target="_blank" rel="noopener noreferrer">Greensboro Police crime map ↗<small>Published reports and neighborhood alerts.</small></a>
+  <a href="https://www.greensboro-nc.gov/departments/police/i-want-to/get-emergency-alerts-geani" target="_blank" rel="noopener noreferrer">Guilford emergency alerts ↗<small>Sign up for official public safety messages through GEANI.</small></a>
+  <a href="https://drivenc.gov/" target="_blank" rel="noopener noreferrer">DriveNC ↗<small>NCDOT road conditions and traffic cameras. Road incidents may be delayed and do not imply criminal activity.</small></a>
+  <p>To look up a location, enter a street or intersection in the search field and choose Google Maps. The text stays on your device until you open the link. Street View shows earlier imagery where available.</p>
+  <p>For an emergency, call 911.</p>
+</dialog>
+</div>`;
+
+
+
+
+
+class IncidentBoard extends HTMLElement {
+  connectedCallback() {
+    const root = this.shadowRoot || this.attachShadow({ mode: 'open' });
+    root.innerHTML = template;
+    this.cleanup = mount(root, this.hasAttribute('compact'));
+  }
+  disconnectedCallback() {
+    this.cleanup?.();
+  }
+}
+if (!customElements.get('gs-incident-board')) customElements.define('gs-incident-board', IncidentBoard);
+
+function mount(root, embedded) {
+  const $ = id => root.getElementById(id);
+  root.querySelector('.shell').classList.toggle('embedded', embedded);
+  const mobile = matchMedia('(max-width: 760px)');
+  const list = $('list');
+  const detail = $('detail');
+  let demo = true;
+  let rows = samples;
+  let visible = [];
+  let current;
+  let focusMap = false;
+  let zoom;
+  let request;
+  let lastPayload;
+  let failed = false;
+  const web = false;
+
+  function make(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function icon(id) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const use = document.createElementNS(ns, 'use');
+    use.setAttribute('href', '#' + id);
+    svg.append(use);
+    svg.setAttribute('aria-hidden', 'true');
+    return svg;
+  }
+  function external(label, url, symbol) {
+    const a = make('a', 'action', label);
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    if (symbol) a.prepend(icon(symbol));
+    return a;
+  }
+  function details(row) {
+    detail.replaceChildren();
+    detail.hidden = !row;
+    if (!row) return;
+    const urls = links(row);
+    const heading = make('div', 'line');
+    heading.append(make('span', 'tag', row.demo ? 'SIMULATION' : 'NCDOT ROAD REPORT'),
+      make('span', 'coords', row.lat.toFixed(4) + '° N  /  ' + Math.abs(row.lon).toFixed(4) + '° W'));
+    const addr = external(row.address + (row.demo ? ', Greensboro, NC' : ''), urls.maps, 'pin');
+    addr.classList.add('address');
+    addr.append(icon('out'));
+    const actions = make('div', 'actions');
+    actions.append(external('Google Maps', urls.maps, 'pin'), external('Street View', urls.street, 'street'),
+      external('Satellite', urls.satellite, 'layers'));
+    if (embedded) {
+      const fly = make('button', 'fly', 'Locate on globe');
+      fly.onclick = () => root.host.dispatchEvent(new CustomEvent('locate', { detail: { lat: row.lat, lon: row.lon } }));
+      actions.append(fly);
+    }
+    detail.append(heading, make('h2', '', row.title), addr, make('p', 'summary', row.description),
+      actions, make('small', 'hint', 'Street View shows nearby archived imagery where available.'));
+  }
+
+  function select(row, fromPin = false) {
+    current = row;
+    for (const b of list.querySelectorAll('.record')) {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.id) === row?.id));
+    }
+    details(row);
+    const selected = list.querySelector('[aria-pressed=true]');
+    if (mobile.matches || embedded) {
+      if (selected) selected.after(detail);
+      else $('list').after(detail);
+      if (fromPin && selected) selected.scrollIntoView({ block: 'start' });
+    } else {
+      $('map').after(detail);
+      if (fromPin) selected?.scrollIntoView({ block: 'nearest' });
+    }
+    drawMap();
+  }
+
+  function render(keep = false) {
+    const query = $('query').value.trim();
+    const lookup = $('lookup-link');
+    lookup.hidden = !query;
+    if (query) lookup.href = mapsSearch(query);
+    else lookup.removeAttribute('href');
+    visible = filterRows(rows, query, demo ? $('filter').value : '');
+    $('count').textContent = visible.length + (demo ? ' simulated' : ' mapped') + (visible.length === 1 ? ' result' : ' results');
+    list.replaceChildren();
+    for (const row of visible) {
+      const b = make('button', 'record');
+      b.dataset.id = row.id;
+      b.dataset.status = row.status;
+      const copy = make('span', 'copy');
+      const meta = make('span', 'line');
+      meta.append(make('span', 'status', (demo ? 'Demo · ' : '') + row.status), make('span', 'time', row.time));
+      copy.append(meta, make('strong', '', row.title), make('span', 'street', row.address + ' · ' + row.place));
+      b.append(make('span', 'num', String(row.id).padStart(2, '0')), copy);
+      b.onclick = () => {
+        focusMap = true;
+        zoom = 16;
+        select(row);
+        if (mobile.matches || embedded) b.scrollIntoView({ block: 'start' });
+      };
+      list.append(b);
+    }
+    if (!visible.length) {
+      if (query || (demo && $('filter').value)) {
+        const clear = make('button', 'reset', 'Clear filters');
+        clear.onclick = () => {
+          $('query').value = '';
+          $('filter').value = '';
+          render();
+        };
+        list.append(make('p', 'empty', 'No matching incidents.'), clear);
+      } else if (!demo && !lastPayload) {
+        list.append(external('Check DriveNC ↗', 'https://drivenc.gov/', 'out'));
+      } else list.append(make('p', 'empty', 'No current road incidents with usable map locations in this feed.'));
+    }
+    const retained = keep && current && visible.find(r => r.lat === current.lat && r.lon === current.lon && r.title === current.title);
+    if (!retained) { focusMap = false; zoom = undefined; }
+    select(retained || visible[0]);
+  }
+
+  let generation = 0;
+  const map = $('map');
+  const tiles = $('tiles');
+  function drawMap() {
+    const version = ++generation;
+    if (embedded || !map.clientWidth || !map.clientHeight) return;
+    const w = map.clientWidth, h = map.clientHeight;
+    const targets = focusMap && current ? [current] : visible;
+    const center = targets.length ? targets : [{ lat: 36.073, lon: -79.791 }];
+    const bounds = z => {
+      const pts = center.map(row => project(row, z));
+      const x = pts.map(p => p[0]), y = pts.map(p => p[1]);
+      return [Math.min(...x), Math.max(...x), Math.min(...y), Math.max(...y)];
+    };
+    let z = zoom ?? (center.length > 1 ? 17 : 15);
+    let [l, r, t, b] = bounds(z);
+    while (zoom == null && z > 8 && (r - l > w - 114 || b - t > h - 114)) {
+      [l, r, t, b] = bounds(--z);
+    }
+    const left = Math.round((l + r - w) / 2), top = Math.round((t + b - h) / 2);
+    $('map-label').textContent = demo ? 'DEMO  /  GREENSBORO' : 'ROADS  /  GUILFORD';
+    $('map-state').textContent = 'Location grid';
+    $('plus').disabled = z >= 18;
+    $('minus').disabled = z <= 8;
+    $('plus').onclick = () => { focusMap = true; zoom = Math.min(z + 1, 18); drawMap(); };
+    $('minus').onclick = () => { zoom = Math.max(z - 1, 8); drawMap(); };
+    $('fit').onclick = () => { zoom = undefined; focusMap = false; drawMap(); };
+    $('pins').replaceChildren();
+    for (const row of visible) {
+      const [x, y] = project(row, z);
+      if (x < left || x > left + w || y < top || y > top + h) continue;
+      const btn = make('button', 'marker', String(row.id).padStart(2, '0'));
+      btn.setAttribute('aria-label', (demo ? 'Simulated ' : '') + row.title + ' at ' + row.address);
+      btn.setAttribute('aria-pressed', String(row === current));
+      btn.style.left = x - left + 'px';
+      btn.style.top = y - top + 'px';
+      btn.title = row.address;
+      btn.onclick = () => {
+        select(row, true);
+        if (!mobile.matches) $('pins').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+      };
+      $('pins').append(btn);
+    }
+    if (!web) return;
+    const key = [z, left, top, w, h].join('/');
+    if (tiles.dataset.key === key && tiles.classList.contains('ready')) {
+      $('map-state').textContent = 'Street map';
+      return;
+    }
+    tiles.dataset.key = key;
+    tiles.classList.remove('ready');
+    $('credit').hidden = true;
+    tiles.replaceChildren();
+    const pending = [];
+    for (let x = Math.floor(left / 256); x * 256 < left + w; x++) {
+      for (let y = Math.floor(top / 256); y * 256 < top + h; y++) {
+        const image = new Image(256, 256);
+        image.alt = '';
+        image.style.left = x * 256 - left + 'px';
+        image.style.top = y * 256 - top + 'px';
+        image.src = 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png';
+        tiles.append(image);
+        pending.push(image.decode());
+      }
+    }
+    Promise.all(pending).then(() => {
+      if (version !== generation) return;
+      $('credit').hidden = false;
+      tiles.classList.add('ready');
+      $('map-state').textContent = 'Street map';
+    }).catch(() => {
+      if (version === generation) $('map-state').textContent = 'Street tiles unavailable · location grid';
+    });
+  }
+
+  function showTraffic() {
+    const result = trafficRows(lastPayload);
+    rows = result.rows;
+    const stamp = new Date(result.stamp).toLocaleString('en-US', {
+      timeZone: 'America/New_York', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+    });
+    $('notice').textContent = (failed || result.delayed ? 'Stale or partial · ' : '') + 'NCDOT · fetched ' + stamp + ' ET. Road reports only.';
+    render(true);
+  }
+  async function loadTraffic() {
+    if (demo || request || !web) return;
+    const controller = new AbortController();
+    request = controller;
+    const timer = setTimeout(() => controller.abort(), 20000);
+    $('reload').disabled = true;
+    if (!lastPayload) $('notice').textContent = 'Checking NCDOT road reports…';
+    try {
+      const res = await fetch('/api/guilford/traffic', { signal: controller.signal, cache: 'no-store' });
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      if (request !== controller || demo) return;
+      trafficRows(data);
+      lastPayload = data;
+      failed = false;
+      showTraffic();
+    } catch {
+      if (request !== controller || demo) return;
+      failed = true;
+      if (lastPayload) showTraffic();
+      else $('notice').textContent = 'Road feed unavailable. Retry or check DriveNC.';
+    } finally {
+      clearTimeout(timer);
+      if (request === controller) {
+        request = undefined;
+        $('reload').disabled = false;
+      }
+    }
+  }
+  function switchTo(isDemo) {
+    if (isDemo === demo) return;
+    request?.abort();
+    request = undefined;
+    demo = isDemo;
+    $('query').value = '';
+    $('filter').value = '';
+    $('demo').setAttribute('aria-pressed', String(demo));
+    $('roads').setAttribute('aria-pressed', String(!demo));
+    $('filter').hidden = !demo;
+    $('reload').hidden = demo || !web;
+    $('reload').disabled = false;
+    rows = demo ? samples : [];
+    $('notice').textContent = demo ? 'Simulated calls only. No live police feed.' :
+      web ? 'Checking NCDOT road reports…' : 'Open DriveNC for current road reports in this portable version.';
+    render();
+    if (!demo) {
+      if (lastPayload) showTraffic();
+      loadTraffic();
+    }
+  }
+  $('demo').onclick = () => switchTo(true);
+  $('roads').onclick = () => switchTo(false);
+  $('reload').onclick = loadTraffic;
+  $('sources').onclick = () => $('directory').showModal();
+  root.querySelector('.shell').addEventListener('keydown', e => {
+    if (e.key === 'Escape' && ($('directory').open || e.target === $('query'))) e.stopPropagation();
+  });
+  root.querySelector('.x').onclick = () => $('directory').close();
+  $('query').oninput = () => render();
+  $('lookup').onsubmit = e => {
+    e.preventDefault();
+    if (!$('lookup-link').hidden) $('lookup-link').click();
+  };
+  $('filter').onchange = () => render();
+  const tick = () => { $('clock').textContent = localTime(Date.now()) + ' ET'; };
+  tick();
+  const clock = setInterval(tick, 15000);
+  const poll = setInterval(() => {
+    if (!demo && !document.hidden && root.host.offsetWidth) loadTraffic();
+  }, 120000);
+  const resume = () => { if (!document.hidden && !demo && root.host.offsetWidth) loadTraffic(); };
+  const resize = () => select(current);
+  document.addEventListener('visibilitychange', resume);
+  mobile.addEventListener('change', resize);
+  const observer = new ResizeObserver(() => drawMap());
+  observer.observe(map);
+  render();
+  return () => {
+    clearInterval(poll);
+    clearInterval(clock);
+    request?.abort();
+    request = undefined;
+    observer.disconnect();
+    document.removeEventListener('visibilitychange', resume);
+    mobile.removeEventListener('change', resize);
+  };
+}
+
+})();
+</script>
+</body>
+</html>
